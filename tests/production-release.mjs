@@ -4,6 +4,7 @@ import {mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runInNewContext} from 'node:vm';
+import playlist from '../web/staging/playlist-engine.js';
 import {buildRelease} from '../proof/staging/build-release.mjs';
 import {localPublishedFeed,PUBLISHED_FEED_ROOT} from '../proof/staging/local-published-feeds.mjs';
 
@@ -47,6 +48,16 @@ test('production result cards resolve the new artwork within the GitHub Pages su
  }
 });
 
+test('TNA results rotate only when verified results exist in the programming snapshot',async()=>{
+ const data=JSON.parse(await readFile(new URL('fixtures/staging-programming-20261031.json',import.meta.url),'utf8'));
+ const now=new Date(data.generated_at);
+ const expected='weekly-results-tna';
+ assert.equal(playlist.select(data.entries,now).find(entry=>entry.id===expected)?.airdate,'2026-10-29');
+ const withoutResults=playlist.select(data.entries.filter(entry=>entry.id!==expected),now).map(entry=>entry.id);
+ assert.ok(withoutResults.includes('weekly-upcoming-tna'));
+ assert.ok(!withoutResults.includes(expected));
+});
+
 test('the Pages artifact contains all approved delivery boards and exact artwork without embedded source copies',async()=>{
  const temporary=await mkdtemp(join(tmpdir(),'isc-release-'));
  try{
@@ -59,7 +70,7 @@ test('the Pages artifact contains all approved delivery boards and exact artwork
    const payload=await readFile(join(release.output,'staging/delivery/payloads',record.delivery_sha256+'.bin'));
    assert.deepEqual(payload,await readFile(join(release.output,'staging',record.delivery)));
   }
-  assert.ok(release.active_boards.includes('weekly-results-tna'));
+  assert.deepEqual(release.active_boards,playlist.select(data.entries,new Date(data.generated_at)).map(entry=>entry.id));
   for(const dir of ['boards','screens'])await assert.rejects(stat(join(release.output,'staging/originals',dir)),{code:'ENOENT'});
   assert.deepEqual(await readFile(join(release.output,'previous-display.html')),await readFile(new URL('../web/previous-display.html',import.meta.url)));
   await assert.rejects(buildRelease({output:join(temporary,'.pages-output'),now:new Date(Date.parse(data.generated_at)+7*3600000)}),/stale/);
